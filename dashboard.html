@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Member Risk Stratification — Claims Analytics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  :root {
+    --paper: #F1F3F1;
+    --panel: #FFFFFF;
+    --ink: #16324F;
+    --ink-soft: #4A5C6B;
+    --teal: #2F6F6B;
+    --teal-soft: #DCEAE8;
+    --amber: #C97B2E;
+    --amber-soft: #F5E4D0;
+    --rule: #D7DCDA;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'IBM Plex Sans', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 40px 28px 80px; }
+
+  header.masthead {
+    border-bottom: 3px solid var(--ink);
+    padding-bottom: 20px;
+    margin-bottom: 28px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .masthead h1 {
+    font-size: 28px;
+    font-weight: 700;
+    margin: 0 0 4px 0;
+    letter-spacing: -0.01em;
+  }
+  .masthead .sub {
+    font-size: 14px;
+    color: var(--ink-soft);
+  }
+  .masthead .tag {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px;
+    color: var(--teal);
+    background: var(--teal-soft);
+    padding: 5px 10px;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+
+  .metric-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    margin-bottom: 32px;
+  }
+  .metric {
+    background: var(--panel);
+    padding: 18px 20px;
+  }
+  .metric .label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-soft);
+    margin-bottom: 8px;
+  }
+  .metric .value {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 26px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .metric .value.accent { color: var(--teal); }
+  .metric .value.alert { color: var(--amber); }
+  .metric .note {
+    font-size: 12px;
+    color: var(--ink-soft);
+    margin-top: 4px;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    padding: 24px 26px;
+    margin-bottom: 24px;
+  }
+  .panel h2 {
+    font-size: 15px;
+    font-weight: 600;
+    margin: 0 0 2px 0;
+  }
+  .panel .panel-note {
+    font-size: 13px;
+    color: var(--ink-soft);
+    margin: 0 0 18px 0;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1.1fr 1fr;
+    gap: 24px;
+  }
+  @media (max-width: 860px) {
+    .grid-2 { grid-template-columns: 1fr; }
+    .metric-row { grid-template-columns: repeat(2, 1fr); }
+  }
+
+  .chart-box { position: relative; height: 300px; }
+  .chart-box.tall { height: 340px; }
+
+  .callout {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    background: var(--amber-soft);
+    border-left: 4px solid var(--amber);
+    padding: 16px 20px;
+    margin-top: 6px;
+    font-size: 14px;
+  }
+  .callout .big {
+    font-family: 'IBM Plex Mono', monospace;
+    font-weight: 600;
+    font-size: 22px;
+    color: var(--amber);
+    white-space: nowrap;
+  }
+
+  footer {
+    margin-top: 40px;
+    font-size: 12px;
+    color: var(--ink-soft);
+    border-top: 1px solid var(--rule);
+    padding-top: 16px;
+    font-family: 'IBM Plex Mono', monospace;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <div>
+      <h1>Member Risk Stratification</h1>
+      <div class="sub">High-cost claimant model &middot; synthetic multi-payer claims &middot; XGBoost + SHAP</div>
+    </div>
+    <div class="tag">MODEL v1 &middot; TEST AUC 0.79</div>
+  </header>
+
+  <div class="metric-row" id="metricRow"></div>
+
+  <div class="panel">
+    <h2>Cost gap: high-risk vs. low-risk members</h2>
+    <p class="panel-note">Average projected next-year cost by risk label, held-out test panel.</p>
+    <div class="callout">
+      <div class="big" id="costRatio">—×</div>
+      <div>
+        Members flagged high-risk cost on average
+        <strong id="costRatioText"></strong>
+        more the following year than members flagged low-risk — this is the population a care-management
+        or utilization-review program would prioritize first.
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="panel">
+      <h2>What drives the risk score</h2>
+      <p class="panel-note">Mean absolute SHAP value, top 10 features (test set).</p>
+      <div class="chart-box tall"><canvas id="shapChart"></canvas></div>
+    </div>
+
+    <div class="panel">
+      <h2>Risk by chronic condition burden</h2>
+      <p class="panel-note">Share of members flagged high-cost-next-year, by active condition count.</p>
+      <div class="chart-box tall"><canvas id="condChart"></canvas></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Cost and risk by age band</h2>
+    <p class="panel-note">Average current-year claim cost (bars) vs. share flagged high-risk next year (line).</p>
+    <div class="chart-box"><canvas id="ageChart"></canvas></div>
+  </div>
+
+  <footer>
+    DATA: 400-patient synthetic Indiana population (Synthea) &middot; 5,098 patient-year records, 2000&ndash;2026
+    &middot; MODEL: XGBoost, scale_pos_weight-balanced, 5-fold CV &middot; THRESHOLD: top 20% predicted risk
+  </footer>
+</div>
+
+<script>
+const DATA = {"summary": {"total_members": 439, "total_patient_years": 5098, "high_risk_count": 1030, "high_risk_pct": 20.2, "avg_cost_high_risk": 49316.21, "avg_cost_low_risk": 1939.43, "model_test_auc": 0.79, "model_precision_at_threshold": 0.52, "model_recall_at_threshold": 0.54}, "shap_features": [{"feature": "total_payer_coverage", "mean_abs_shap": 0.06866158}, {"feature": "total_claim_cost", "mean_abs_shap": 0.063428454}, {"feature": "age_in_year", "mean_abs_shap": 0.06340731}, {"feature": "gender_M", "mean_abs_shap": 0.045450024}, {"feature": "prior_year_cost", "mean_abs_shap": 0.03672898}, {"feature": "active_condition_count", "mean_abs_shap": 0.01844366}, {"feature": "total_encounters", "mean_abs_shap": 0.015584958}, {"feature": "ambulatory_encounters", "mean_abs_shap": 0.012568734}, {"feature": "prior_year_conditions", "mean_abs_shap": 0.008952217}, {"feature": "total_patient_responsibility", "mean_abs_shap": 0.0055823307}], "age_band_cost": {"0-18": 6899.02, "19-35": 12357.4, "36-50": 9573.57, "51-65": 13424.79, "66-80": 17083.61, "81+": 10454.75}, "age_band_risk_pct": {"0-18": 8.2, "19-35": 21.4, "36-50": 23.1, "51-65": 24.4, "66-80": 32.3, "81+": 28.6}, "condition_band_risk_pct": {"(-1, 0]": 5.6, "(0, 2]": 5.8, "(2, 5]": 11.1, "(5, 10]": 19.8, "(10, 50]": 27.0}};
+
+document.addEventListener('DOMContentLoaded', () => {
+  const s = DATA.summary;
+
+  const metricRow = document.getElementById('metricRow');
+  const metrics = [
+    { label: 'Members tracked', value: s.total_members.toLocaleString(), note: s.total_patient_years.toLocaleString() + ' patient-years' },
+    { label: 'Flagged high-risk', value: s.high_risk_pct + '%', note: s.high_risk_count.toLocaleString() + ' member-years', cls: 'alert' },
+    { label: 'Model test AUC', value: s.model_test_auc.toFixed(2), note: '5-fold CV validated', cls: 'accent' },
+    { label: 'Precision / Recall', value: s.model_precision_at_threshold.toFixed(2) + ' / ' + s.model_recall_at_threshold.toFixed(2), note: 'at top-20%-risk threshold' },
+  ];
+  metrics.forEach(m => {
+    const el = document.createElement('div');
+    el.className = 'metric';
+    el.innerHTML = `<div class="label">${m.label}</div><div class="value ${m.cls || ''}">${m.value}</div><div class="note">${m.note}</div>`;
+    metricRow.appendChild(el);
+  });
+
+  const ratio = (s.avg_cost_high_risk / s.avg_cost_low_risk);
+  document.getElementById('costRatio').textContent = ratio.toFixed(1) + '×';
+  document.getElementById('costRatioText').textContent =
+    '$' + s.avg_cost_high_risk.toLocaleString() + ' vs $' + s.avg_cost_low_risk.toLocaleString();
+
+  const ink = '#16324F', inkSoft = '#4A5C6B', teal = '#2F6F6B', amber = '#C97B2E', rule = '#D7DCDA';
+  Chart.defaults.font.family = "'IBM Plex Sans', sans-serif";
+  Chart.defaults.color = inkSoft;
+
+  // SHAP horizontal bar
+  new Chart(document.getElementById('shapChart'), {
+    type: 'bar',
+    data: {
+      labels: DATA.shap_features.map(f => f.feature.replace(/_/g, ' ')),
+      datasets: [{
+        data: DATA.shap_features.map(f => f.mean_abs_shap),
+        backgroundColor: teal,
+        borderRadius: 2,
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { color: rule }, title: { display: true, text: 'mean |SHAP value|', font: { size: 11 } } },
+        y: { grid: { display: false }, ticks: { font: { size: 11 } } }
+      }
+    }
+  });
+
+  // Condition burden bar
+  const condLabels = Object.keys(DATA.condition_band_risk_pct).map(k =>
+    k.replace('(-1, 0]', '0').replace(/[()\[\]]/g, '').replace(', ', '–')
+  );
+  new Chart(document.getElementById('condChart'), {
+    type: 'bar',
+    data: {
+      labels: condLabels,
+      datasets: [{
+        data: Object.values(DATA.condition_band_risk_pct),
+        backgroundColor: amber,
+        borderRadius: 3,
+      }]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { display: false }, title: { display: true, text: 'active conditions', font: { size: 11 } } },
+        y: { grid: { color: rule }, title: { display: true, text: '% flagged high-risk', font: { size: 11 } } }
+      }
+    }
+  });
+
+  // Age band combo chart
+  const ageLabels = Object.keys(DATA.age_band_cost);
+  new Chart(document.getElementById('ageChart'), {
+    data: {
+      labels: ageLabels,
+      datasets: [
+        {
+          type: 'bar',
+          label: 'Avg claim cost ($)',
+          data: Object.values(DATA.age_band_cost),
+          backgroundColor: teal,
+          yAxisID: 'yCost',
+          borderRadius: 3,
+          order: 2,
+        },
+        {
+          type: 'line',
+          label: '% flagged high-risk',
+          data: ageLabels.map(l => DATA.age_band_risk_pct[l]),
+          borderColor: amber,
+          backgroundColor: amber,
+          yAxisID: 'yRisk',
+          tension: 0.3,
+          pointRadius: 4,
+          order: 1,
+        }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 12 } } } },
+      scales: {
+        x: { grid: { display: false } },
+        yCost: { position: 'left', grid: { color: rule }, title: { display: true, text: 'avg cost ($)', font: { size: 11 } } },
+        yRisk: { position: 'right', grid: { display: false }, title: { display: true, text: '% high-risk', font: { size: 11 } }, min: 0 }
+      }
+    }
+  });
+});
+</script>
+</body>
+</html>
